@@ -166,3 +166,8 @@ o que não confere é descartado. Para usar um servidor do seu grupo, veja [COMO
 ## Créditos
 
 Veja [CREDITOS.md](CREDITOS.md).
+
+## Licença
+
+O script e a documentação deste repositório estão sob a [licença MIT](LICENSE). Ela não cobre
+Pokémon nem o conteúdo de terceiros listado em [CREDITOS.md](CREDITOS.md).
