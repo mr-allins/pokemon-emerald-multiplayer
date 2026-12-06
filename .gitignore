@@ -1,0 +1,7 @@
+*.gba
+*.sav
+*.ss[0-9]
+*.bps
+dist/
+emerald_mp_mundo.txt
+emerald_mp_log.txt
