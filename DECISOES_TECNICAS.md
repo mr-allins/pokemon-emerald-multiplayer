@@ -58,6 +58,11 @@ duelo).
 literatura separa três propriedades que o canal não dá e que precisam ser construídas em cima dele:
 disponibilidade, entrega e autenticidade.
 
+**Onde construir as garantias.** O MQTT tem níveis de entrega garantida (QoS 1 e 2), mas eles valem
+entre cada participante e o broker, não de um jogador até o outro. Pelo argumento fim a fim (Saltzer,
+Reed e Clark, 1984), uma garantia só é completa quando é construída nas pontas. Por isso o script usa
+o nível mais simples (QoS 0) e faz a confirmação e o reenvio entre os próprios jogadores.
+
 **Estratégias e embasamento:**
 - **Disponibilidade, com replicação ativa.** Tudo vai por dois brokers ao mesmo tempo. Se um cai, o
   outro já está entregando, sem tempo de troca. O custo da redundância é a duplicata: a mesma
@@ -65,7 +70,10 @@ disponibilidade, entrega e autenticidade.
   número da mensagem. Na literatura, entrega "pelo menos uma vez" mais idempotência dá o efeito de
   "exatamente uma vez".
 - **Entrega, com ARQ (*Automatic Repeat reQuest*).** É a família de técnicas do TCP: cada mensagem
-  tem um número, o receptor confirma e o emissor reenvia o que não foi confirmado.
+  tem um número, o receptor confirma e o emissor reenvia o que não foi confirmado. A confirmação
+  também é uma publicação: quem recebeu publica qual é o próximo número que espera. Só as mensagens
+  de convite, troca e duelo passam por isso; a posição é enviada o tempo todo, e a próxima corrige a
+  que se perdeu.
 - **Limite de envios, com agregação.** Em vez de publicar cada mensagem, o script junta tudo a cada
   8 quadros, cerca de 7,5 publicações por segundo, abaixo do limite. É a mesma ideia do algoritmo de
   Nagle (1984), que junta pacotes pequenos no TCP para não desperdiçar a rede.
@@ -97,7 +105,8 @@ dupla). O hack do Quetzal parava em 4 por isso. Como chegar a centenas sem reesc
 A escala inteira mora fora do jogo, no script e na rede:
 - o script conhece todos da sala por um código de rede (cid);
 - traduz cada cid para um id compacto de 0 a 253 (um byte, que é o que cabe na caixa);
-- escolhe os 30 mais próximos para ocupar os lugares visíveis.
+- escolhe os 30 mais próximos para ocupar os lugares visíveis (filtragem por relevância: numa região
+  lotada chegam todos, mas o custo na tela tem um teto).
 
 **Embasamento:**
 - **Arquitetura em camadas.** É a mesma lógica do modelo OSI: a aplicação (o jogo) não sabe que o
@@ -107,6 +116,9 @@ A escala inteira mora fora do jogo, no script e na rede:
   atribuída a David Wheeler).
 - **O cliente como visão.** Como num MMO, cada cliente só desenha uma parte do mundo, não o mundo
   inteiro.
+- **Autoridade no cliente.** No mapa, cada jogo decide sobre o próprio jogador e só informa o
+  resultado. Ninguém espera por ninguém, então mais gente no mundo não atrasa quem já está nele. O
+  preço é confiar no que o outro informa, o que basta para um grupo de amigos.
 
 **O erro que travou isso por um tempo.** O limite de 16 era um acoplamento meu entre o tamanho da
 sala e o número de lugares na tela, não uma limitação do jogo. Desacoplar a sala (quem existe) da
@@ -158,8 +170,9 @@ internet, cada emulador anda na sua velocidade.
 
 **Como a academia vê.** Em sistemas assíncronos não existe relógio comum, e o tempo local de um
 participante não diz nada sobre o do outro (Lamport, 1978, sobre tempo lógico). O resultado FLP
-(Fischer, Lynch e Paterson, 1985) mostra que, num sistema assíncrono, é impossível distinguir com
-certeza um participante lento de um que morreu. Por isso a literatura de detectores de falha
+(Fischer, Lynch e Paterson, 1985) prova que, num sistema assíncrono em que um participante pode
+falhar, nenhum algoritmo determinístico garante o consenso. A dificuldade por trás é que não dá para
+distinguir com certeza um participante lento de um que morreu. Por isso a literatura de detectores de falha
 (Chandra e Toueg, 1996) trata qualquer prazo como uma suspeita, que precisa se adaptar ao
 comportamento observado.
 
@@ -171,12 +184,13 @@ comportamento observado.
    - **Embasamento:** prazo adaptativo, de detectores de falha.
 2. **Fila descartando os mais antigos.** O jogo rápido mandava pacotes antes de o lento abrir a
    ligação. A fila de 32 enchia e jogava fora os mais velhos.
-   - **Solução:** o pacote fica na caixa de correio até haver lugar. Quem envia é freado, em vez de
-     o receptor perder dados.
-   - **Embasamento:** controle de fluxo com contrapressão (*backpressure*).
+   - **Solução:** o pacote fica guardado do lado de quem recebe (na caixa de correio e, se ela
+     encher, no script), e o jogo só pega o próximo quando tem lugar. Quem envia não é freado: o
+     excesso espera no receptor, em vez de se perder.
+   - **Embasamento:** *buffering*, no modelo produtor-consumidor.
 3. **Bloco novo sobrescrevendo um não lido.**
    - **Solução:** segurar o bloco novo até o anterior ser lido.
-   - **Embasamento:** o problema produtor-consumidor com buffer limitado (Dijkstra).
+   - **Embasamento:** o mesmo modelo, agora com buffer limitado a um bloco (Dijkstra).
 4. **Pergunta e resposta fora de ordem na troca.** O mestre pedia a próxima parte do time, e o lado
    lento respondia antes de prepará-la. Além disso, um reinício de estado apagava o bloco adiantado.
    - **Solução:** pela rede, cada lado manda a própria parte quando ela fica pronta, em vez de
@@ -215,6 +229,10 @@ sentidos. O log mostrou a sequência:
 - **Ressincronizar quando as pontas desencontram.** Se a diferença passar de 512, o receptor adota a
   numeração do emissor. É uma janela de ressincronização: as pontas se reencontram sozinhas, sem
   precisar de um *handshake* novo.
+- **Manter a numeração também quando a própria conexão cai.** Se os dois brokers caem para um
+  jogador, ele conserva os números que tinha. As mensagens que estavam sem confirmação são
+  descartadas, porque são de uma conversa que caiu, e a numeração salta mais de 512. O outro lado
+  reconhece o salto e recomeça por ela na hora.
 - **Garantir que o sistema continue andando (*liveness*):** uma mensagem que falta há 10 s é pulada,
   e uma sem confirmação há 30 s é abandonada. Assim, uma perda nunca trava a fila para sempre. A
   escolha foi seguir em frente em vez de esperar a completude perfeita, que num meio público pode
@@ -223,7 +241,9 @@ sentidos. O log mostrou a sequência:
   seção 4.
 
 **Resultado.** Passou no teste com 10% de perda e com um cenário criado para esse defeito: o jogador
-B parado 20 s enquanto A está em avanço rápido. A troca pelo broker no mGBA também passou.
+B parado 20 s enquanto A está em avanço rápido. A troca pelo broker no mGBA também passou. A queda
+dos dois brokers foi testada com brokers simulados: os convites voltam a chegar nos dois sentidos, sem
+repetição.
 
 ---
 
@@ -231,12 +251,22 @@ B parado 20 s enquanto A está em avanço rápido. A troca pelo broker no mGBA t
 
 A última suposição quebrada foi a de que a troca termina para os dois ou para nenhum. Pelo cabo, a
 queda simultânea era rara. Pela internet, um grava e o outro não. Isso é o problema dos Dois
-Generais, que não tem solução completa entre dois participantes. O caminho percorrido:
+Generais, que não tem solução completa entre dois participantes.
 
-1. um coordenador (o mestre) e gravação em quatro passos;
-2. reconciliação quando os dois se reencontram;
-3. o teste de reabrir offline mostrou que o mestre podia ficar sem registro;
-4. registro nos dois lados, e a decisão devolvida às pessoas quando a rede não resolve.
+**Estratégias e embasamento:**
+- **Commit em duas fases (2PC).** Primeiro os dois lados se preparam e gravam um registro da troca.
+  Depois um deles, o coordenador, confirma. A gravação é feita em quatro passos, cada um só depois do
+  anterior.
+- **Imagem anterior e imagem posterior.** O registro guarda o Pokémon que saiu e o que chegou, nos
+  dois lados. É o que os bancos de dados fazem para conseguir tanto desfazer quanto refazer uma
+  operação.
+- **Reconciliação.** Se a conexão cai entre as fases, a troca fica como uma transação em dúvida.
+  Quando os dois se reencontram na rede, os registros são comparados e a troca é concluída ou
+  desfeita sozinha.
+- **Decisão heurística.** Sem reencontro, a rede não tem como resolver. Nos bancos de dados, um
+  operador resolve a transação presa à mão; aqui, os operadores são os próprios jogadores. O jogo
+  avisa e pergunta se a troca vale, e eles combinam a resposta.
 
-Não se eliminou a incerteza, escolheu-se onde ela fica: com quem pode resolvê-la (os jogadores), em
-vez de virar duplicação silenciosa.
+**Resultado.** Não se eliminou a incerteza, escolheu-se onde ela fica: com quem pode resolvê-la (os
+jogadores), em vez de virar duplicação silenciosa. O risco que sobra é cada um escolher uma coisa. Ele
+foi aceito, porque o objetivo é não punir quem joga de forma casual por uma queda de conexão.

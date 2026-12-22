@@ -410,8 +410,17 @@ fecharConexao = function(c, motivo, espera)
 	-- caiu tudo: os outros jogadores somem ate ligar de novo
 	ultimoEstado = nil
 	pendentes = {}
-	envio = {}
-	recep = {}
+	-- A numeracao com cada um FICA (os outros continuam com a deles): zerar so deste lado fazia as
+	-- mensagens seguintes serem descartadas como repetidas. O que estava na fila e de uma conversa que
+	-- caiu e sai; como nao se sabe o que dela chegou, a numeracao pula mais de 512 e o outro lado
+	-- recomeca pela nova na hora (ver chegouPublicacao), sem esperar as que faltam.
+	for _, e in pairs(envio) do
+		if #e.fila > 0 then
+			e.fila = {}
+			e.seq = (e.seq + 1024) % 65536
+		end
+	end
+	for _, r in pairs(recep) do r.guardadas, r.desde = {}, nil end -- (nao confirmadas: vem de novo)
 	jogadores, ids = {}, {}
 	lugarDe = {}
 	if caixa then
